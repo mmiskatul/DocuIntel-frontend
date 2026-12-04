@@ -8,7 +8,7 @@ import type { NextRequest } from "next/server";
  */
 export const dynamic = "force-dynamic";
 
-const BACKEND = (process.env.BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || "https://docuintel-backend-wpio.onrender.com").replace(/\/$/, "");
+const BACKEND = (process.env.BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
 const PASS_THROUGH = ["content-type", "content-disposition", "content-length", "retry-after"];
 
 async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }): Promise<Response> {
@@ -19,9 +19,8 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   const contentType = req.headers.get("content-type");
   if (contentType) headers.set("content-type", contentType);
 
-  // Forward JWT Authorization header from client
-  const authHeader = req.headers.get("authorization");
-  if (authHeader) headers.set("authorization", authHeader);
+  // Server-side API key: never exposed to the browser
+  if (process.env.BACKEND_API_KEY) headers.set("x-api-key", process.env.BACKEND_API_KEY);
 
   const hasBody = req.method !== "GET" && req.method !== "HEAD";
   try {
@@ -47,4 +46,4 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   }
 }
 
-export { proxy as GET, proxy as POST, proxy as PATCH, proxy as DELETE };
+export { proxy as GET, proxy as POST, proxy as PUT, proxy as PATCH, proxy as DELETE };
