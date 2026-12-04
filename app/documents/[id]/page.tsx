@@ -51,6 +51,19 @@ export default function DocumentDetailsPage({
   const [manualReconcileOpen, setManualReconcileOpen] = useState(false);
   const [customTotal, setCustomTotal] = useState("");
 
+  // Manual Corrections Mode State
+  const [editMode, setEditMode] = useState(false);
+  const [editFields, setEditFields] = useState({
+    supplier_name: "",
+    customer_name: "",
+    invoice_date: "",
+    invoice_number: "",
+    subtotal: "",
+    tax: "",
+    total: "",
+    currency: "USD",
+  });
+
   const loadData = async () => {
     try {
       setLoading(true);
@@ -102,7 +115,8 @@ export default function DocumentDetailsPage({
   const totalPages = Math.max(doc.page_count || 1, Object.keys(pageTexts).length);
 
   // 100% DYNAMIC EXTRACTED VALUES (NO STATIC / FAKE FALLBACKS!)
-  const vendorName = data.supplier_name || doc.summary?.supplier_name || data.document_title || null;
+  const vendorName = data.supplier_name || doc.summary?.supplier_name || null;
+  const customerName = data.customer_name || doc.summary?.customer_name || null;
   const docDate = data.invoice_date || doc.summary?.invoice_date || null;
   const invoiceNumber = data.invoice_number || doc.summary?.invoice_number || null;
   const subtotalVal: number | null = data.subtotal != null ? Number(data.subtotal) : null;
@@ -114,7 +128,12 @@ export default function DocumentDetailsPage({
 
   // Check Format Rejection
   const isRejected = doc.status === "rejected" || data.is_supported_format === false;
-  const rejectionReason = doc.error || data.rejection_reason || (isRejected ? "Document does not match supported commercial invoice/waybill format." : null);
+  const rejectionReason = doc.error || data.rejection_reason || (isRejected ? `Document rejected: not a valid commercial billing document (Identified as ${documentType}).` : null);
+
+  // Issues & Validation State
+  const issues: any[] = data.issues || [];
+  const errorIssues = issues.filter((i: any) => i.severity === "error");
+  const isNeedsReview = (doc.status === "needs_review" || errorIssues.length > 0) && doc.status !== "completed";
 
   // Check Arithmetic Variance (Only if valid numbers exist)
   let calculatedSum: number | null = null;
@@ -125,6 +144,13 @@ export default function DocumentDetailsPage({
     calculatedSum = Math.round((subtotalVal + taxVal) * 100) / 100;
     varianceDiff = Math.round((totalVal - calculatedSum) * 100) / 100;
     hasDiscrepancy = Math.abs(varianceDiff) > 0.05 && doc.status !== "completed";
+  } else if (lineItems.length > 0 && totalVal !== null && subtotalVal === null) {
+    const sumLines = lineItems.reduce((acc: number, item: any) => acc + (Number(item.amount) || 0), 0);
+    if (sumLines > 0) {
+      calculatedSum = Math.round((sumLines + (taxVal != null ? taxVal : 0)) * 100) / 100;
+      varianceDiff = Math.round((totalVal - calculatedSum) * 100) / 100;
+      hasDiscrepancy = Math.abs(varianceDiff) > 0.05 && doc.status !== "completed";
+    }
   }
 
   // 1. Approve & Vectorize Action
@@ -215,7 +241,47 @@ export default function DocumentDetailsPage({
     }
   };
 
-  // 6. Re-run OCR
+  // 6. Manual Value Corrections
+  const startEditing = () => {
+    setEditFields({
+      supplier_name: vendorName || "",
+      customer_name: customerName || "",
+      invoice_date: docDate || "",
+      invoice_number: invoiceNumber || "",
+      subtotal: subtotalVal !== null ? String(subtotalVal) : "",
+      tax: taxVal !== null ? String(taxVal) : "",
+      total: totalVal !== null ? String(totalVal) : "",
+      currency: currency || "USD",
+    });
+    setEditMode(true);
+  };
+
+  const handleSaveCorrections = async () => {
+    setBusy(true);
+    try {
+      const corrections: Record<string, any> = {
+        supplier_name: editFields.supplier_name.trim() || undefined,
+        customer_name: editFields.customer_name.trim() || undefined,
+        invoice_date: editFields.invoice_date.trim() || undefined,
+        invoice_number: editFields.invoice_number.trim() || undefined,
+        currency: editFields.currency.trim() || "USD",
+      };
+      if (editFields.subtotal !== "") corrections.subtotal = parseFloat(editFields.subtotal);
+      if (editFields.tax !== "") corrections.tax = parseFloat(editFields.tax);
+      if (editFields.total !== "") corrections.total = parseFloat(editFields.total);
+
+      await api.correctDocument(doc.id, corrections);
+      setNotice({ type: "success", text: "✓ Manually corrected values saved and synchronized into database & vector store!" });
+      setEditMode(false);
+      void loadData();
+    } catch (err: any) {
+      setNotice({ type: "error", text: `Correction failed: ${err.message}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // 7. Re-run OCR
   const handleRerunOcr = async () => {
     setBusy(true);
     try {
@@ -418,7 +484,25 @@ export default function DocumentDetailsPage({
               }}
             >
               <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#b91c1c" }} />
-              ✕ Format Rejected (Non-Billing Document Detected)
+              ✕ Intake Rejected: {documentType}
+            </div>
+          ) : doc.status === "failed" ? (
+            <div
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                background: "#fee2e2",
+                border: "1px solid #fca5a5",
+                color: "#991b1b",
+                fontSize: 12,
+                fontWeight: 700,
+                padding: "4px 12px",
+                borderRadius: 14,
+              }}
+            >
+              <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#dc2626" }} />
+              ✕ Processing Failed: {doc.stage || "Parser Error"}
             </div>
           ) : doc.status === "needs_review" ? (
             <div
@@ -436,7 +520,7 @@ export default function DocumentDetailsPage({
               }}
             >
               <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#dc2626" }} />
-              ⚠ Needs Review (Variance or Ambiguity Detected)
+              ⚠ Needs Review ({doc.stage || "Variance Detected"})
             </div>
           ) : (
             <div
@@ -465,19 +549,21 @@ export default function DocumentDetailsPage({
             display: "inline-flex",
             alignItems: "center",
             gap: 8,
-            background: isRejected ? "#f1f5f9" : "#ccfbf1",
-            border: isRejected ? "1px solid #cbd5e1" : "1px solid #99f6e4",
-            color: isRejected ? "#475569" : "#0f766e",
+            background: isRejected || doc.status === "failed" ? "#f1f5f9" : "#ccfbf1",
+            border: isRejected || doc.status === "failed" ? "1px solid #cbd5e1" : "1px solid #99f6e4",
+            color: isRejected || doc.status === "failed" ? "#475569" : "#0f766e",
             fontSize: 12,
             fontWeight: 600,
             padding: "3px 12px",
             borderRadius: 6,
           }}
         >
-          <span style={{ width: 7, height: 7, borderRadius: "50%", background: isRejected ? "#64748b" : "#0d9488" }} />
+          <span style={{ width: 7, height: 7, borderRadius: "50%", background: isRejected || doc.status === "failed" ? "#64748b" : "#0d9488" }} />
           <span>
             {isRejected
-              ? "Format Validator • Excluded from Vector Search"
+              ? `Dynamic Classification • ${documentType}`
+              : doc.status === "failed"
+              ? `Parser Failure • ${doc.stage || "Error"}`
               : `LangChain v2.4 Vision-LLM • ${((currentResult.overall_confidence || 0.95) * 100).toFixed(1)}% Confidence`}
           </span>
         </div>
@@ -803,7 +889,7 @@ export default function DocumentDetailsPage({
                     ✕
                   </span>
                   <span style={{ fontSize: 13.5, fontWeight: 700, color: "#991b1b" }}>
-                    Rule Validator #1: Format Validation Failed
+                    Intake Gatekeeper: Rejected ({documentType})
                   </span>
                 </div>
                 <span
@@ -822,13 +908,13 @@ export default function DocumentDetailsPage({
 
               <div style={{ fontSize: 12.5, color: "#475569", lineHeight: 1.55 }}>
                 <p style={{ margin: "0 0 8px 0" }}>
-                  <strong>Rejection Reason:</strong> {rejectionReason}
+                  <strong>Failure / Rejection Reason:</strong> {rejectionReason}
                 </p>
                 <p style={{ margin: "0 0 8px 0" }}>
-                  <strong>Classified Type:</strong> <span style={{ color: "#0f172a", fontWeight: 600 }}>{documentType}</span>
+                  <strong>Detected Classification:</strong> <span style={{ color: "#0f172a", fontWeight: 700 }}>{documentType}</span>
                 </p>
                 <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 6, padding: "8px 10px", fontSize: 11.5, color: "#b91c1c" }}>
-                  <strong>Safety Enforcement:</strong> This document is strictly excluded from the search vector database. Only standardized Invoices, Waybills, and Commercial Receipts are indexed.
+                  <strong>Safety Enforcement:</strong> This document is strictly excluded from the search vector database. Only verified commercial billing documents (Invoices, Waybills, and Receipts) are vectorized.
                 </div>
               </div>
 
@@ -870,8 +956,8 @@ export default function DocumentDetailsPage({
             </div>
           )}
 
-          {/* CARD 1 (ALT): ARITHMETIC VARIANCE (Only when real invoice has math discrepancy) */}
-          {!isRejected && hasDiscrepancy && calculatedSum !== null && totalVal !== null && (
+          {/* CARD 1 (ALT): ENTERPRISE RULE VALIDATOR (Flags records requiring manual review) */}
+          {!isRejected && (hasDiscrepancy || isNeedsReview || errorIssues.length > 0) && (
             <div
               style={{
                 background: "#fffafb",
@@ -881,7 +967,7 @@ export default function DocumentDetailsPage({
                 boxShadow: "0 1px 3px rgba(185,28,28,0.05)",
               }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <span
                     style={{
@@ -899,7 +985,7 @@ export default function DocumentDetailsPage({
                     ⚖
                   </span>
                   <span style={{ fontSize: 13.5, fontWeight: 700, color: "#0f172a" }}>
-                    Discrepancy in Rule Validator #4
+                    Manual Review Required: {doc.stage || "Validation Issues Detected"}
                   </span>
                 </div>
                 <span
@@ -912,53 +998,97 @@ export default function DocumentDetailsPage({
                     borderRadius: 4,
                   }}
                 >
-                  ARITHMETIC ERROR
+                  {errorIssues.some((i: any) => i.code === "DUPLICATE_INVOICE")
+                    ? "DUPLICATE INVOICE"
+                    : hasDiscrepancy
+                    ? "ARITHMETIC ERROR"
+                    : errorIssues.some((i: any) => i.code.startsWith("NEGATIVE_") || i.code === "ZERO_TOTAL_WITH_ITEMS")
+                    ? "INCORRECT NUMERIC VALUE"
+                    : "MISSING FIELDS"}
                 </span>
               </div>
 
-              <p style={{ margin: "0 0 12px 0", fontSize: 12.5, color: "#475569", lineHeight: 1.5 }}>
-                Calculated Sum (<strong>${calculatedSum.toFixed(2)}</strong>) differs from extracted Total (<strong>${totalVal.toFixed(2)}</strong>) by{" "}
-                <span style={{ color: "#dc2626", fontWeight: 700 }}>
-                  ${Math.abs(varianceDiff || 0).toFixed(2)}
-                </span>. Suspected misread OCR digit or missing unprinted discount line.
-              </p>
+              {/* List of Detailed Issues */}
+              <div style={{ marginBottom: 12 }}>
+                {issues.map((iss: any, idx: number) => (
+                  <div
+                    key={idx}
+                    style={{
+                      background: iss.severity === "error" ? "#fef2f2" : "#f8fafc",
+                      border: `1px solid ${iss.severity === "error" ? "#fecaca" : "#e2e8f0"}`,
+                      borderRadius: 6,
+                      padding: "8px 12px",
+                      marginBottom: 6,
+                      fontSize: 12,
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 8,
+                    }}
+                  >
+                    <span style={{ color: iss.severity === "error" ? "#dc2626" : "#d97706", fontWeight: 700 }}>
+                      {iss.severity === "error" ? "✕" : "⚠"}
+                    </span>
+                    <div style={{ flex: 1 }}>
+                      <strong style={{ color: iss.severity === "error" ? "#991b1b" : "#92400e" }}>
+                        [{iss.code}]
+                      </strong>{" "}
+                      <span style={{ color: "#334155" }}>{iss.message}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
 
+              {/* Discrepancy Arithmetic Summary (If math mismatch exists) */}
+              {hasDiscrepancy && calculatedSum !== null && totalVal !== null && (
+                <p style={{ margin: "0 0 12px 0", fontSize: 12.5, color: "#475569", lineHeight: 1.5 }}>
+                  Calculated Sum (<strong>${calculatedSum.toFixed(2)}</strong>) differs from extracted Total (<strong>${totalVal.toFixed(2)}</strong>) by{" "}
+                  <span style={{ color: "#dc2626", fontWeight: 700 }}>
+                    ${Math.abs(varianceDiff || 0).toFixed(2)}
+                  </span>. Suspected misread OCR digit or missing unprinted discount line.
+                </p>
+              )}
+
+              {/* Reconciliation Action Buttons */}
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  onClick={handleApplySum}
-                  disabled={busy}
-                  style={{
-                    background: "#2563eb",
-                    color: "#ffffff",
-                    border: "none",
-                    borderRadius: 6,
-                    padding: "6px 14px",
-                    fontSize: 12,
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
-                >
-                  ⊞ Apply Sum (${calculatedSum.toFixed(2)})
-                </button>
+                {calculatedSum !== null && (
+                  <button
+                    type="button"
+                    onClick={handleApplySum}
+                    disabled={busy}
+                    style={{
+                      background: "#2563eb",
+                      color: "#ffffff",
+                      border: "none",
+                      borderRadius: 6,
+                      padding: "6px 14px",
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    ⊞ Apply Sum (${calculatedSum.toFixed(2)})
+                  </button>
+                )}
 
-                <button
-                  type="button"
-                  onClick={handleOverride}
-                  disabled={busy}
-                  style={{
-                    background: "#ffffff",
-                    color: "#334155",
-                    border: "1px solid #cbd5e1",
-                    borderRadius: 6,
-                    padding: "6px 14px",
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: "pointer",
-                  }}
-                >
-                  ⇋ Override (${totalVal.toFixed(2)})
-                </button>
+                {totalVal !== null && (
+                  <button
+                    type="button"
+                    onClick={handleOverride}
+                    disabled={busy}
+                    style={{
+                      background: "#ffffff",
+                      color: "#334155",
+                      border: "1px solid #cbd5e1",
+                      borderRadius: 6,
+                      padding: "6px 14px",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    ⇋ Override (${totalVal.toFixed(2)})
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -975,6 +1105,24 @@ export default function DocumentDetailsPage({
                   }}
                 >
                   ✎ Manual Reconcile
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleApprove}
+                  disabled={busy}
+                  style={{
+                    background: "#059669",
+                    color: "#ffffff",
+                    border: "none",
+                    borderRadius: 6,
+                    padding: "6px 14px",
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  ✓ Approve &amp; Vectorize
                 </button>
               </div>
 
@@ -1030,16 +1178,186 @@ export default function DocumentDetailsPage({
                   Extracted Key-Value Entities
                 </span>
               </div>
-              <span style={{ fontSize: 11.5, color: "#64748b", fontWeight: 500 }}>
-                {isRejected ? "Non-Billing Classification" : "Commercial Schema"}
-              </span>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {!isRejected && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (editMode) {
+                        setEditMode(false);
+                      } else {
+                        startEditing();
+                      }
+                    }}
+                    style={{
+                      background: editMode ? "#f1f5f9" : "#eff6ff",
+                      color: editMode ? "#475569" : "#2563eb",
+                      border: `1px solid ${editMode ? "#cbd5e1" : "#bfdbfe"}`,
+                      borderRadius: 4,
+                      padding: "3px 10px",
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {editMode ? "✕ Cancel Editing" : "✎ Correct Values"}
+                  </button>
+                )}
+                <span style={{ fontSize: 11.5, color: "#64748b", fontWeight: 500 }}>
+                  {isRejected ? `${documentType} Classification` : "Commercial Schema"}
+                </span>
+              </div>
             </div>
 
+            {editMode ? (
+              <form onSubmit={(e) => { e.preventDefault(); void handleSaveCorrections(); }}>
+                <div style={{ display: "grid", gap: 11, marginBottom: 16 }}>
+                  <div>
+                    <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 3 }}>
+                      VENDOR / SUPPLIER NAME
+                    </label>
+                    <input
+                      type="text"
+                      value={editFields.supplier_name}
+                      onChange={(e) => setEditFields({ ...editFields, supplier_name: e.target.value })}
+                      placeholder="e.g. Acme Corp"
+                      style={{ width: "100%", padding: "7px 10px", fontSize: 13, border: "1px solid #cbd5e1", borderRadius: 6 }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 3 }}>
+                      CUSTOMER / BILLED ENTITY
+                    </label>
+                    <input
+                      type="text"
+                      value={editFields.customer_name}
+                      onChange={(e) => setEditFields({ ...editFields, customer_name: e.target.value })}
+                      placeholder="e.g. Global Tech Inc."
+                      style={{ width: "100%", padding: "7px 10px", fontSize: 13, border: "1px solid #cbd5e1", borderRadius: 6 }}
+                    />
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                    <div>
+                      <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 3 }}>
+                        DOCUMENT DATE
+                      </label>
+                      <input
+                        type="text"
+                        value={editFields.invoice_date}
+                        onChange={(e) => setEditFields({ ...editFields, invoice_date: e.target.value })}
+                        placeholder="YYYY-MM-DD"
+                        style={{ width: "100%", padding: "7px 10px", fontSize: 13, border: "1px solid #cbd5e1", borderRadius: 6 }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 3 }}>
+                        INVOICE NUMBER
+                      </label>
+                      <input
+                        type="text"
+                        value={editFields.invoice_number}
+                        onChange={(e) => setEditFields({ ...editFields, invoice_number: e.target.value })}
+                        placeholder="INV-12345"
+                        style={{ width: "100%", padding: "7px 10px", fontSize: 13, border: "1px solid #cbd5e1", borderRadius: 6 }}
+                      />
+                    </div>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
+                    <div>
+                      <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 3 }}>
+                        SUBTOTAL
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={editFields.subtotal}
+                        onChange={(e) => setEditFields({ ...editFields, subtotal: e.target.value })}
+                        placeholder="0.00"
+                        style={{ width: "100%", padding: "7px 10px", fontSize: 13, border: "1px solid #cbd5e1", borderRadius: 6 }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 3 }}>
+                        TAX
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={editFields.tax}
+                        onChange={(e) => setEditFields({ ...editFields, tax: e.target.value })}
+                        placeholder="0.00"
+                        style={{ width: "100%", padding: "7px 10px", fontSize: 13, border: "1px solid #cbd5e1", borderRadius: 6 }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 3 }}>
+                        TOTAL
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={editFields.total}
+                        onChange={(e) => setEditFields({ ...editFields, total: e.target.value })}
+                        placeholder="0.00"
+                        style={{ width: "100%", padding: "7px 10px", fontSize: 13, border: "1px solid #cbd5e1", borderRadius: 6 }}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 3 }}>
+                      CURRENCY
+                    </label>
+                    <input
+                      type="text"
+                      value={editFields.currency}
+                      onChange={(e) => setEditFields({ ...editFields, currency: e.target.value })}
+                      placeholder="USD"
+                      style={{ width: "100%", padding: "7px 10px", fontSize: 13, border: "1px solid #cbd5e1", borderRadius: 6 }}
+                    />
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 10 }}>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    style={{
+                      background: "#2563eb",
+                      color: "#ffffff",
+                      border: "none",
+                      borderRadius: 6,
+                      padding: "8px 18px",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {busy ? "Saving..." : "✓ Save Corrected Values"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditMode(false)}
+                    style={{
+                      background: "#f1f5f9",
+                      color: "#475569",
+                      border: "1px solid #cbd5e1",
+                      borderRadius: 6,
+                      padding: "8px 14px",
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <>
             {/* Field 1: Vendor / Issuer */}
             <div style={{ marginBottom: 12 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
                 <span style={{ fontSize: 10.5, fontWeight: 700, color: "#475569", letterSpacing: "0.5px" }}>
-                  VENDOR / ISSUING ENTITY
+                  VENDOR / SUPPLIER NAME
                 </span>
                 <span
                   style={{
@@ -1051,7 +1369,7 @@ export default function DocumentDetailsPage({
                     borderRadius: 4,
                   }}
                 >
-                  {vendorName ? "✔ 98.4% Confidence" : "Not Detected"}
+                  {vendorName ? `✔ ${Math.round((currentResult.overall_confidence || 0.95) * 100)}% Confidence` : "Not Detected"}
                 </span>
               </div>
               <div
@@ -1073,7 +1391,45 @@ export default function DocumentDetailsPage({
               </div>
             </div>
 
-            {/* Field 2: Document Date */}
+            {/* Field 2: Customer / Billed Entity */}
+            <div style={{ marginBottom: 12 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                <span style={{ fontSize: 10.5, fontWeight: 700, color: "#475569", letterSpacing: "0.5px" }}>
+                  CUSTOMER / BILLED ENTITY
+                </span>
+                <span
+                  style={{
+                    background: customerName ? "#ccfbf1" : "#f1f5f9",
+                    color: customerName ? "#0f766e" : "#64748b",
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    padding: "1px 6px",
+                    borderRadius: 4,
+                  }}
+                >
+                  {customerName ? `✔ ${Math.round((currentResult.overall_confidence || 0.95) * 100)}% Confidence` : "Not Specified (Null)"}
+                </span>
+              </div>
+              <div
+                style={{
+                  background: "#f8fafc",
+                  border: "1px solid #e2e8f0",
+                  borderRadius: 6,
+                  padding: "8px 12px",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  color: customerName ? "#0f172a" : "#94a3b8",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
+                <span>{customerName || "— (No customer stated)"}</span>
+                {customerName && <span style={{ color: "#0284c7", fontSize: 13 }}>🔒</span>}
+              </div>
+            </div>
+
+            {/* Field 3: Document Date */}
             <div style={{ marginBottom: 12 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
                 <span style={{ fontSize: 10.5, fontWeight: 700, color: "#475569", letterSpacing: "0.5px" }}>
@@ -1089,7 +1445,7 @@ export default function DocumentDetailsPage({
                     borderRadius: 4,
                   }}
                 >
-                  {docDate ? "98.1% Confidence" : "Not Detected"}
+                  {docDate ? `✔ ${Math.round((currentResult.overall_confidence || 0.95) * 100)}% Confidence` : "Not Detected"}
                 </span>
               </div>
               <div
@@ -1111,7 +1467,7 @@ export default function DocumentDetailsPage({
               </div>
             </div>
 
-            {/* Field 3: Invoice / Reference Number */}
+            {/* Field 4: Invoice / Reference Number */}
             <div style={{ marginBottom: 12 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
                 <span style={{ fontSize: 10.5, fontWeight: 700, color: "#475569", letterSpacing: "0.5px" }}>
@@ -1127,7 +1483,7 @@ export default function DocumentDetailsPage({
                     borderRadius: 4,
                   }}
                 >
-                  {invoiceNumber ? "98.9% Confidence" : "Not Detected"}
+                  {invoiceNumber ? `✔ ${Math.round((currentResult.overall_confidence || 0.95) * 100)}% Confidence` : "Not Detected"}
                 </span>
               </div>
               <div
@@ -1149,7 +1505,7 @@ export default function DocumentDetailsPage({
               </div>
             </div>
 
-            {/* Field 4: Base Subtotal */}
+            {/* Field 5: Base Subtotal */}
             <div style={{ marginBottom: 12 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
                 <span style={{ fontSize: 10.5, fontWeight: 700, color: "#475569", letterSpacing: "0.5px" }}>
@@ -1165,7 +1521,7 @@ export default function DocumentDetailsPage({
                     borderRadius: 4,
                   }}
                 >
-                  {subtotalVal !== null ? "97.2% Confidence" : "Not Detected"}
+                  {subtotalVal !== null ? `✔ ${Math.round((currentResult.overall_confidence || 0.95) * 100)}% Confidence` : "Not Detected"}
                 </span>
               </div>
               <div
@@ -1183,11 +1539,20 @@ export default function DocumentDetailsPage({
                 }}
               >
                 <span>{subtotalVal !== null ? money(subtotalVal, currency) : "—"}</span>
-                {subtotalVal !== null && <span style={{ color: "#64748b", fontSize: 13, cursor: "pointer" }}>✎</span>}
+                {subtotalVal !== null && (
+                  <button
+                    type="button"
+                    onClick={startEditing}
+                    title="Correct this value"
+                    style={{ background: "none", border: "none", color: "#64748b", fontSize: 13, cursor: "pointer", padding: 0 }}
+                  >
+                    ✎
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* Field 5: Tax / Surcharge */}
+            {/* Field 6: Tax / Surcharge */}
             <div style={{ marginBottom: 12 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
                 <span style={{ fontSize: 10.5, fontWeight: 700, color: hasDiscrepancy ? "#991b1b" : "#475569", letterSpacing: "0.5px" }}>
@@ -1203,7 +1568,7 @@ export default function DocumentDetailsPage({
                     borderRadius: 4,
                   }}
                 >
-                  {hasDiscrepancy ? "74.0% Needs Check" : taxVal !== null ? "96.5% Confidence" : "Not Detected"}
+                  {hasDiscrepancy ? "Needs Check" : taxVal !== null ? `✔ ${Math.round((currentResult.overall_confidence || 0.95) * 100)}% Confidence` : "Not Detected"}
                 </span>
               </div>
               <div
@@ -1225,7 +1590,7 @@ export default function DocumentDetailsPage({
               </div>
             </div>
 
-            {/* Field 6: Total Amount Extracted */}
+            {/* Field 7: Total Amount Extracted */}
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
                 <span style={{ fontSize: 10.5, fontWeight: 700, color: hasDiscrepancy ? "#991b1b" : "#475569", letterSpacing: "0.5px" }}>
@@ -1241,7 +1606,7 @@ export default function DocumentDetailsPage({
                     borderRadius: 4,
                   }}
                 >
-                  {hasDiscrepancy ? "82.5% Mismatched" : totalVal !== null ? "99.2% Confidence" : "Not Detected"}
+                  {hasDiscrepancy ? "Discrepancy" : totalVal !== null ? `✔ ${Math.round((currentResult.overall_confidence || 0.95) * 100)}% Confidence` : "Not Detected"}
                 </span>
               </div>
               <div
@@ -1262,6 +1627,46 @@ export default function DocumentDetailsPage({
                 {totalVal !== null && <span style={{ color: "#64748b", fontSize: 14 }}>👁</span>}
               </div>
             </div>
+
+            {/* Field 7: Currency */}
+            <div style={{ marginTop: 12 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                <span style={{ fontSize: 10.5, fontWeight: 700, color: "#475569", letterSpacing: "0.5px" }}>
+                  CURRENCY
+                </span>
+                <span
+                  style={{
+                    background: "#eff6ff",
+                    color: "#1d4ed8",
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    padding: "1px 6px",
+                    borderRadius: 4,
+                  }}
+                >
+                  ISO Code
+                </span>
+              </div>
+              <div
+                style={{
+                  background: "#f8fafc",
+                  border: "1px solid #e2e8f0",
+                  borderRadius: 6,
+                  padding: "8px 12px",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  color: "#0f172a",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
+                <span>{currency}</span>
+                <span style={{ color: "#64748b", fontSize: 12 }}>Standard</span>
+              </div>
+            </div>
+            </>
+          )}
           </div>
 
           {/* CARD 3: REAL PARSED LINE ITEMS (100% DYNAMIC) */}
@@ -1297,7 +1702,7 @@ export default function DocumentDetailsPage({
                 }}
               >
                 {isRejected
-                  ? "Non-billing document: No commercial line items or billable fees exist in this file."
+                  ? `Classified as ${documentType}: No commercial billing line items or payable charges detected in this document.`
                   : "No itemized line items detected. Check raw OCR text."}
               </div>
             ) : (
