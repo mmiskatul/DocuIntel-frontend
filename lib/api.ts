@@ -66,8 +66,8 @@ export const api = {
     }),
   search: (q: string, mode: "keyword" | "semantic" | "hybrid", limit = 20) =>
     request<SearchHit[]>(`/search${buildQuery({ q, mode, limit })}`),
-  ragSearch: (q: string, provider: "auto" | "openai" | "anthropic" | "deepseek" | "grok" = "auto") =>
-    request<import("./types").RAGResult>(`/search/rag${buildQuery({ q, provider })}`),
+  ragSearch: (q: string) =>
+    request<import("./types").RAGResult>(`/search/rag${buildQuery({ q })}`),
   stats: () => request<Stats>("/stats"),
   crossVerify: (left: string, right: string, flagMismatches = true) =>
     request<CrossVerifyReport>("/documents/cross-verify", {
@@ -76,6 +76,7 @@ export const api = {
       body: JSON.stringify({ left_document_id: left, right_document_id: right, flag_mismatches: flagMismatches }),
     }),
   fileUrl: (id: string) => `${BASE}/documents/${id}/file`,
+  pageImageUrl: (id: string, page: number) => `${BASE}/documents/${id}/page/${page}/image?scale=2`,
   approve: (id: string, reviewer?: string) =>
     request<{ success: boolean; status: string; stage: string; vector_stored?: boolean }>(`/documents/${id}/approve`, {
       method: "POST",

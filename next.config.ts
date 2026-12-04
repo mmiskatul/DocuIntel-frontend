@@ -9,23 +9,15 @@ const config: NextConfig = {
         source: "/(.*)",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "X-Frame-Options", value: "DENY" },
+          // SAMEORIGIN (not DENY): the document preview frames /api/documents/:id/file from this same site
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "Referrer-Policy", value: "same-origin" },
         ],
       },
     ];
   },
-  async rewrites() {
-    const backendUrl =
-      process.env.NEXT_PUBLIC_API_URL ||
-      process.env.BACKEND_URL || "http://localhost:8000";
-    return [
-      {
-        source: "/api/:path*",
-        destination: `${backendUrl.replace(/\/$/, "")}/api/:path*`,
-      },
-    ];
-  },
+  // No rewrites: /api/* is served by app/api/[...path]/route.ts, which adds the server-side API key.
+  // (A rewrite would run first and send requests to the backend without the key.)
 };
 
 export default config;

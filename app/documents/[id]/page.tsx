@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { bytes, money } from "@/lib/format";
+import FilePreview from "@/components/FilePreview";
 import type { DocumentOut, ResultOut } from "@/lib/types";
 
 // Helper to extract page-by-page text from raw OCR text
@@ -807,22 +808,12 @@ export default function DocumentDetailsPage({
                 border: "1px solid #e2e8f0",
                 borderTop: "none",
                 borderRadius: "0 0 8px 8px",
-                background: "#ffffff",
-                overflow: "hidden",
+                background: "#e5e7eb",
+                overflow: "auto",
                 position: "relative",
               }}
             >
-              <iframe
-                src={`${api.fileUrl(doc.id)}#page=${currentPage}`}
-                title={`${doc.filename} - Page ${currentPage}`}
-                style={{
-                  width: "100%",
-                  height: "100%",
-                  border: "none",
-                  transform: `scale(${zoomLevel / 100})`,
-                  transformOrigin: "top left",
-                }}
-              />
+              <FilePreview imageUrl={api.pageImageUrl(doc.id, currentPage)} fileUrl={api.fileUrl(doc.id)} fileType={doc.file_type || ""} filename={doc.filename} page={currentPage} zoom={zoomLevel} />
             </div>
           ) : viewMode === "page_text" ? (
             <div
