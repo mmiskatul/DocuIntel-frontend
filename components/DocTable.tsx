@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { money, bytes } from "@/lib/format";
 import type { DocumentOut } from "@/lib/types";
 
@@ -75,8 +76,8 @@ export function DocTable({
   };
 
   const getConfidenceInfo = (d: DocumentOut) => {
-    if (d.status === "failed") {
-      return { label: "Failed 0%", percent: 0, color: "#dc2626", track: "#fee2e2" };
+    if (d.status === "failed" || d.status === "rejected") {
+      return { label: d.status === "rejected" ? "Rejected" : "Failed 0%", percent: 0, color: "#dc2626", track: "#fee2e2" };
     }
     if (d.status === "processing" || d.status === "queued") {
       const p = Math.max(10, Math.round((d.progress || 0.4) * 100));
@@ -185,23 +186,18 @@ export function DocTable({
                       {badge.label}
                     </span>
                     <div>
-                      <button
-                        type="button"
-                        onClick={() => onViewDoc?.(d)}
+                      <Link
+                        href={`/documents/${d.id}`}
                         style={{
-                          background: "none",
-                          border: "none",
-                          padding: 0,
-                          textAlign: "left",
                           color: "#1e40af",
                           fontWeight: 600,
                           fontSize: 13.5,
-                          cursor: "pointer",
+                          textDecoration: "none",
                           display: "block",
                         }}
                       >
                         {d.filename}
-                      </button>
+                      </Link>
                       <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 2 }}>
                         {bytes(d.size_bytes)} • {d.page_count || 1} page{d.page_count === 1 ? "" : "s"}
                       </div>
@@ -330,6 +326,24 @@ export function DocTable({
                       ✕ Failed
                     </span>
                   )}
+                  {d.status === "rejected" && (
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 5,
+                        fontSize: 12,
+                        fontWeight: 600,
+                        color: "#991b1b",
+                        background: "#fee2e2",
+                        border: "1px solid #fca5a5",
+                        padding: "3px 10px",
+                        borderRadius: 14,
+                      }}
+                    >
+                      ✕ Rejected
+                    </span>
+                  )}
                 </td>
 
                 {/* AI Confidence Bar + Text */}
@@ -348,26 +362,24 @@ export function DocTable({
                 <td style={{ padding: "14px 16px", textAlign: "right", whiteSpace: "nowrap" }}>
                   <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                     {isNeedsReview ? (
-                      <button
-                        type="button"
-                        onClick={() => onViewDoc?.(d)}
+                      <Link
+                        href={`/documents/${d.id}`}
                         style={{
                           background: "#d97706",
                           color: "#ffffff",
-                          border: "none",
                           borderRadius: 6,
                           padding: "5px 12px",
                           fontSize: 12,
                           fontWeight: 600,
-                          cursor: "pointer",
+                          textDecoration: "none",
+                          display: "inline-block",
                         }}
                       >
                         Review Flag
-                      </button>
+                      </Link>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => onViewDoc?.(d)}
+                      <Link
+                        href={`/documents/${d.id}`}
                         style={{
                           background: "#ffffff",
                           color: "#334155",
@@ -376,11 +388,12 @@ export function DocTable({
                           padding: "5px 12px",
                           fontSize: 12,
                           fontWeight: 500,
-                          cursor: "pointer",
+                          textDecoration: "none",
+                          display: "inline-block",
                         }}
                       >
                         View
-                      </button>
+                      </Link>
                     )}
 
                     {/* Chat / Ask RAG button */}
