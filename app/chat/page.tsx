@@ -17,7 +17,8 @@ export default function ChatPage() {
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
 
-  useEffect(() => end.current?.scrollIntoView({ behavior: "smooth", block: "end" }), [turns]);
+  // braces matter: newer browsers return a value from scrollIntoView, which React would call as a cleanup function
+  useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns]);
 
   async function ask(question: string) {
     const q = question.trim();
