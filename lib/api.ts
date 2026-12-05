@@ -129,6 +129,12 @@ export const api = {
     request<SearchHit[]>(`/search${buildQuery({ q, mode, limit })}`),
   ragSearch: (q: string) =>
     request<import("./types").RAGResult>(`/search/rag${buildQuery({ q })}`),
+  chat: (message: string, previous: Record<string, unknown> | null = null) =>
+    request<import("./types").ChatReply>("/search/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message, previous }),
+    }),
   stats: () => request<Stats>("/stats"),
   crossVerify: (left: string, right: string, flagMismatches = true) =>
     request<CrossVerifyReport>("/documents/cross-verify", {

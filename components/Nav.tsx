@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { FileCheck2, FileText, GitCompareArrows, Search } from "lucide-react";
+import { FileCheck2, FileText, GitCompareArrows, MessageSquareText, Search } from "lucide-react";
 import { useAppSelector } from "@/store";
 
 const LINKS = [
   { href: "/", label: "Documents", icon: FileText, match: (p: string) => p === "/" || p.startsWith("/documents") },
   { href: "/search", label: "Search", icon: Search, match: (p: string) => p.startsWith("/search") },
+  { href: "/chat", label: "Chat", icon: MessageSquareText, match: (p: string) => p.startsWith("/chat") },
   { href: "/cross-verify", label: "Cross-verify", icon: GitCompareArrows, match: (p: string) => p.startsWith("/cross-verify") },
 ];
 

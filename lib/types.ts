@@ -179,3 +179,24 @@ export interface CrossVerifyReport {
   right_document: { id: string; filename: string };
   flagged_results: number;
 }
+
+export interface ChatRow {
+  document_id: string;
+  filename: string;
+  invoice_number?: string | null;
+  supplier_name?: string | null;
+  total?: number | null;
+  currency?: string | null;
+  needs_review?: boolean;
+  snippet?: string;
+}
+
+export interface ChatReply {
+  method: string;
+  answer: string;
+  rows: ChatRow[];
+  notes: string[];
+  searched: Record<string, string | number | boolean>;
+  /** sent back with the next message so that follow-ups work */
+  plan: Record<string, unknown>;
+}
