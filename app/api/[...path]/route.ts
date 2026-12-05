@@ -8,7 +8,7 @@ import type { NextRequest } from "next/server";
  */
 export const dynamic = "force-dynamic";
 
-const BACKEND = (process.env.BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
+const BACKEND = (process.env.BACKEND_URL || "http://localhost:8000").replace(/\/$/, "");
 // content-length / content-encoding are deliberately NOT copied: fetch() transparently decompresses the upstream body
 // (the hosting CDN gzips it), so the upstream length no longer matches and clients would receive a truncated response.
 const PASS_THROUGH = ["content-type", "content-disposition", "retry-after", "x-request-id"];

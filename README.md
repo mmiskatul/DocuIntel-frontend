@@ -47,7 +47,6 @@ npm test             # unit tests (Vitest)
 | `BACKEND_URL` | Address of the backend API, no trailing slash. Read on the server only. |
 | `BACKEND_API_KEY` | The backend's `API_KEY`. The server adds it to every request, so the browser never sees it. Never prefix it with `NEXT_PUBLIC_`. |
 
-Do **not** set `NEXT_PUBLIC_API_URL`: the browser must talk to the site's own `/api` route, not to the backend directly.
 
 ### Deploying on Vercel
 

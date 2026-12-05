@@ -2,8 +2,8 @@ import type {
   CrossVerifyReport, DocFilters, DocumentOut, EventOut, InvoiceData, ResultOut, SearchHit, Stats, UploadItem,
 } from "./types";
 
-// Default to the same-origin Next.js proxy (app/api/[...path]); set NEXT_PUBLIC_API_URL only to call the backend directly.
-const BASE = process.env.NEXT_PUBLIC_API_URL ? `${process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "")}/api` : "/api";
+// Always the same-origin Next.js proxy (app/api/[...path]), which adds the API key on the server.
+const BASE = "/api";
 
 /** An error from the backend (or from reaching it), with everything needed to show and report it exactly. */
 export class ApiError extends Error {
